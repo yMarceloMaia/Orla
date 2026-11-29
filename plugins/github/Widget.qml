@@ -16,6 +16,8 @@ GithubTile {
     data: host.service.githubData
     errorText: host.service.githubError
     busy: host.service.busy
+    pushSuggestions: host.service.pushSuggestions
     onRefresh: host.service.refresh()
     readonly property bool keepOpen: opened
+    onOpenedChanged: if (opened) host.service.scanPushes(false)
 }

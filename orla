@@ -34,7 +34,7 @@ def dispatch(expr):
         raise RuntimeError("Hyprland rejected the operation")
 
 
-VISUAL_DEFAULTS = dict(extraClaudeProfile=None, githubExcludedOrg="", islands=False, dockLayout=None, dockFinish="classic", fileTray=True, usageCompact=False, githubCompact=False, usageWidget=False, githubWidget=False, mediaPlayer=True, glass=True, reduceMotion=False, launchAnimation=True, indicators=True, appearance="system")
+VISUAL_DEFAULTS = dict(extraClaudeProfile=None, githubExcludedOrg="", islands=False, dockLayout=None, dockFinish="classic", fileTray=True, usageCompact=False, githubCompact=False, usageWidget=False, githubWidget=False, mediaPlayer=True, glass=True, glassTransparency=60, reduceMotion=False, launchAnimation=True, indicators=True, appearance="system")
 theme_path = Path(os.getenv("XDG_STATE_HOME", Path.home() / ".local/state")) / "omarchy/current/theme/colors.toml"
 visual_cache = {}
 visual_checked = -10.
@@ -460,7 +460,7 @@ def main(action, *args):
     elif action == "set":
         cfg = settings()
         key, value = args
-        if key in cfg or key == "order" or re.fullmatch(r"plugin\.[a-z0-9.-]+\.(?:enabled|config\.[a-zA-Z0-9_-]+)", key):
+        if key in cfg or key in ("order", "widgetOrder") or re.fullmatch(r"plugin\.[a-z0-9.-]+\.(?:enabled|config\.[a-zA-Z0-9_-]+)", key):
             cfg[key] = json.loads(value)
             save(cfg)
     elif action == "native-off":

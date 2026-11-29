@@ -16,8 +16,6 @@ ToolButton {
     readonly property bool light: host.background.hslLightness > 0.5
     readonly property color tone: monitor ? (light ? "#096958" : "#80d9c3") : (light ? "#5d4ba8" : "#c2afff")
     readonly property var activeRuns: ProjectHub.runs.filter(r => !r.ended)
-    readonly property var environmentProjects: (panel.visible && !tile.monitor ? ProjectHub.projects : []).filter(
-        project => project.commands.some(command => command.environment))
     readonly property var runsById: {
         const index = {};
         for (const run of ProjectHub.runs)
@@ -191,6 +189,14 @@ ToolButton {
         } else
             send(data);
     }
+    function runAction(run, op) {
+        const prompts = {
+            stop: "Stop this run? Associated services may be shared.",
+            restart: "Stop and restart " + run.cmd + "?",
+            start: "Run again " + run.cmd + "?"
+        };
+        confirm(prompts[op], {op, project: run.project, run: run.id, id: run.cmd, confirmed: true});
+    }
     function save() {
         try {
             if (panel.mode === "add" || panel.mode === "discover")
@@ -357,12 +363,18 @@ ToolButton {
         readonly property var project: ProjectHub.projects.find(p => p.id === key)
         readonly property var metric: project?.metric || {}
         readonly property var runs: ProjectHub.runs.filter(r => r.project === key)
-        readonly property var quickGroups: visible && activeTab ? ProjectHub.projects.map(project => ({
-            project,
-            favorites: project.commands.filter(command => command.favorite),
-            runs: tile.activeRuns.filter(run => run.project === project.id),
-            failures: tile.recentFailures.filter(run => run.project === project.id)
-        })).filter(group => group.favorites.length || group.runs.length || group.failures.length) : []
+        readonly property var quickGroups: visible && activeTab ? ProjectHub.projects.map(project => {
+            const runs = tile.activeRuns.filter(run => run.project === project.id);
+            const failures = tile.recentFailures.filter(run => run.project === project.id);
+            const shownCommands = new Set([...runs, ...failures].map(run => run.cmd));
+            return {
+                project,
+                runs,
+                failures,
+                favorites: project.commands.filter(command => command.favorite && !shownCommands.has(command.id)),
+                hasEnvironment: project.commands.some(command => command.environment)
+            };
+        }).filter(group => group.runs.length || group.failures.length || group.favorites.length || group.hasEnvironment) : []
         function logPage(run) {
             scroll.contentItem.cancelFlick();
             returnScrollY = scroll.contentItem.contentY;
@@ -1026,213 +1038,210 @@ ToolButton {
                         id: runList
                         visible: !tile.monitor && !panel.mode && (panel.activeTab || (!!panel.project && !panel.portsTab))
                         Layout.fillWidth: true
-                        spacing: 8
+                        spacing: 12
                         T {
                             visible: !panel.activeTab
                             text: "Runs and history"
                             font.bold: true
                         }
-                        RowLayout {
-                            visible: panel.activeTab
-                            Layout.fillWidth: true
-                            T {
-                                text: "Commands by project"
-                                font.bold: true
-                            }
-                            B {
-                                id: environmentButton
-                                primary: true
-                                enabled: tile.environmentProjects.length > 0
-                                text: "Start environment ▾"
-                                onClicked: environmentMenu.open()
-                                Menu {
-                                    id: environmentMenu
-                                    popupType: Popup.Item
-                                    y: environmentButton.height + 4
-                                    palette.windowText: tile.host.ink
-                                    palette.highlight: Qt.tint(tile.host.background, Qt.alpha(tile.tone, 0.14))
-                                    background: Rectangle {
-                                        radius: 8
-                                        color: tile.host.background
-                                        border.color: Qt.alpha(tile.host.ink, 0.22)
-                                    }
-                                    Instantiator {
-                                        model: tile.environmentProjects
-                                        onObjectAdded: (index, object) => environmentMenu.insertItem(index, object)
-                                        onObjectRemoved: (index, object) => environmentMenu.removeItem(object)
-                                        delegate: MenuItem {
-                                            required property var modelData
-                                            text: modelData.name
-                                            onTriggered: Qt.callLater(tile.startEnvironment, modelData)
-                                        }
-                                    }
-                                }
-                            }
-                        }
                         T {
-                            visible: panel.activeTab && !tile.environmentProjects.length
-                            text: "To enable Start environment, mark a command to include when starting the environment."
+                            visible: panel.activeTab && !panel.quickGroups.length
+                            text: "No active runs or favorites yet."
                             color: tile.muted
-                            font.pixelSize: 12
-                        }
-                        T {
-                            visible: panel.activeTab && !tile.activeRuns.length
-                            text: "No commands running."
-                            color: tile.muted
+                            Layout.topMargin: 8
                         }
                         Repeater {
                             model: !runList.visible || !panel.visible ? [] : panel.activeTab ? panel.quickGroups : [{
                                 project: panel.project,
-                                favorites: [],
-                                runs: panel.runs,
-                                failures: []
+                                runs: panel.runs
                             }]
-                            delegate: ColumnLayout {
+                            delegate: Pane {
                                 id: runGroup
                                 required property var modelData
                                 readonly property var group: modelData
+                                padding: panel.activeTab ? 12 : 0
                                 Layout.fillWidth: true
-                                spacing: 8
-                                T {
+                                background: Rectangle {
                                     visible: panel.activeTab
-                                    text: runGroup.group.project?.name || ""
-                                    Layout.topMargin: 8
-                                    font.pixelSize: 16
-                                    font.weight: Font.DemiBold
+                                    radius: 10
+                                    color: Qt.alpha(tile.host.ink, 0.027)
+                                    border.color: Qt.alpha(tile.host.ink, 0.13)
                                 }
-                                T {
-                                    visible: runGroup.group.favorites.length > 0
-                                    text: "Favorites"
-                                    color: tile.muted
-                                    font.pixelSize: 12
-                                }
-                                Repeater {
-                                    model: runGroup.group.favorites
-                                    delegate: RowLayout {
-                                        id: favoriteRow
-                                        required property var modelData
-                                        readonly property var activeRun: runGroup.group.runs.find(run => run.cmd === modelData.id)
+                                contentItem: ColumnLayout {
+                                    spacing: 10
+                                    RowLayout {
+                                        visible: panel.activeTab
                                         Layout.fillWidth: true
                                         T {
-                                            text: "★  " + favoriteRow.modelData.name
-                                            font.weight: Font.Medium
+                                            text: runGroup.group.project?.name || ""
+                                            font.pixelSize: 16
+                                            font.weight: Font.DemiBold
+                                            wrapMode: Text.NoWrap
+                                            elide: Text.ElideRight
                                         }
                                         B {
-                                            text: favoriteRow.activeRun ? "Logs" : "Run"
-                                            primary: !favoriteRow.activeRun
-                                            onClicked: {
-                                                if (favoriteRow.activeRun)
-                                                    panel.logPage(favoriteRow.activeRun);
-                                                else
-                                                    tile.start(runGroup.group.project, favoriteRow.modelData);
-                                            }
+                                            visible: !!runGroup.group.hasEnvironment
+                                            text: "Start environment"
+                                            primary: true
+                                            onClicked: tile.startEnvironment(runGroup.group.project)
                                         }
                                     }
-                                }
-                                T {
-                                    visible: runGroup.group.favorites.length > 0 && runGroup.group.runs.length > 0
-                                    text: "Active runs"
-                                    Layout.topMargin: 4
-                                    color: tile.muted
-                                    font.pixelSize: 12
-                                }
-                                Repeater {
-                                    model: runGroup.group.runs.concat(runGroup.group.failures)
-                                    delegate: ColumnLayout {
-                                        id: runRow
-                                        required property int index
-                                        required property var modelData
-                                        readonly property var r: modelData
-                                        readonly property var project: runGroup.group.project
-                                        readonly property var waiting: r.state === "Queued" ? (r.deps || []).map(id => tile.runsById[id]).filter(dep =>
-                                            dep && !["Ready", "Completed"].includes(dep.state) && (dep.state !== "Running" || dep.readiness)) : []
-                                        readonly property string status: r.state === "Running" && r.readiness ? "Checking readiness" : waiting.length ? "Waiting for dependency" : r.state
-                                        readonly property color statusColor: r.state === "Failed" ? (tile.light ? "#a43939" : "#ff9e9e") :
-                                            r.state === "Ready" ? (tile.light ? "#166449" : "#8de5b1") :
-                                            r.state === "Queued" || r.state === "Starting" || status === "Checking readiness" ? (tile.light ? "#865208" : "#f2c379") : tile.tone
-                                        Layout.fillWidth: true
-                                        T {
-                                            visible: panel.activeTab && runRow.index === runGroup.group.runs.length
-                                            text: "Recent failures"
-                                            Layout.topMargin: 6
-                                            font.weight: Font.DemiBold
-                                        }
-                                        Rectangle {
+                                    Repeater {
+                                        model: panel.activeTab ? [
+                                            {name: "Active runs", runs: runGroup.group.runs},
+                                            {name: "Recent failures", runs: runGroup.group.failures},
+                                            {name: "Favorites", favorites: runGroup.group.favorites}
+                                        ].filter(section => section.runs?.length || section.favorites?.length)
+                                            : [{runs: runGroup.group.runs}]
+                                        delegate: ColumnLayout {
+                                            id: runSection
+                                            required property int index
+                                            required property var modelData
                                             Layout.fillWidth: true
-                                            Layout.topMargin: 5
-                                            implicitHeight: 1
-                                            color: Qt.alpha(tile.host.ink, 0.15)
-                                        }
-                                        RowLayout {
-                                            Layout.fillWidth: true
-                                            T {
-                                                text: tile.commandNameFor(project, r.cmd)
-                                                font.weight: Font.DemiBold
-                                            }
+                                            spacing: 0
                                             Rectangle {
-                                                radius: 6
-                                                implicitWidth: runStatus.implicitWidth + 14
-                                                implicitHeight: runStatus.implicitHeight + 6
-                                                color: Qt.alpha(runRow.statusColor, 0.12)
-                                                Label {
-                                                    id: runStatus
-                                                    anchors.centerIn: parent
-                                                    text: runRow.status
-                                                    textFormat: Text.PlainText
-                                                    color: runRow.statusColor
-                                                    font.weight: Font.Medium
+                                                visible: panel.activeTab && runSection.index > 0
+                                                Layout.fillWidth: true
+                                                Layout.bottomMargin: 8
+                                                implicitHeight: 1
+                                                color: Qt.alpha(tile.host.ink, 0.12)
+                                            }
+                                            T {
+                                                visible: panel.activeTab
+                                                text: runSection.modelData.name || ""
+                                                font.pixelSize: 11
+                                                font.weight: Font.DemiBold
+                                                color: tile.muted
+                                                Layout.bottomMargin: 4
+                                            }
+                                            Repeater {
+                                                model: runSection.modelData.favorites || []
+                                                delegate: RowLayout {
+                                                    id: favoriteRow
+                                                    required property var modelData
+                                                    Layout.fillWidth: true
+                                                    Layout.topMargin: 3
+                                                    Layout.bottomMargin: 3
+                                                    T {
+                                                        text: "★  " + favoriteRow.modelData.name
+                                                        font.weight: Font.Medium
+                                                        wrapMode: Text.NoWrap
+                                                        elide: Text.ElideRight
+                                                    }
+                                                    B {
+                                                        text: "Run"
+                                                        padding: 6
+                                                        primary: true
+                                                        onClicked: tile.start(runGroup.group.project, favoriteRow.modelData)
+                                                    }
                                                 }
                                             }
-                                        }
-                                        T {
-                                            visible: waiting.length > 0
-                                            text: "Waiting for " + waiting.map(dep => tile.commandNameFor(project, dep.cmd)).join(", ")
-                                            color: tile.muted
-                                        }
-                                        T {
-                                            text: [Math.max(0, Math.round((r.ended || Date.now() / 1000) - r.started)) + " s", r.pid ? "PID " + r.pid : "#" + r.id.slice(0, 8), r.code == null ? "" : "exit " + r.code].filter(Boolean).join("  ·  ")
-                                            color: tile.muted
-                                            font.pixelSize: 12
-                                        }
-                                        RowLayout {
-                                            B {
-                                                text: "Logs"
-                                                onClicked: panel.logPage(r)
-                                            }
-                                            B {
-                                                visible: panel.activeTab
-                                                text: "Open in terminal"
-                                                onClicked: panel.openLogsInTerminal(r.id)
-                                            }
-                                            B {
-                                                visible: !r.ended
-                                                text: "Stop"
-                                                onClicked: tile.confirm("Stop this run? Associated services may be shared.", {
-                                                    op: "stop",
-                                                    project: r.project,
-                                                    run: r.id,
-                                                    confirmed: true
-                                                })
-                                            }
-                                            B {
-                                                visible: !r.ended
-                                                text: "Restart"
-                                                onClicked: tile.confirm("Stop and restart " + r.cmd + "?", {
-                                                    op: "restart",
-                                                    project: r.project,
-                                                    id: r.cmd,
-                                                    confirmed: true
-                                                })
-                                            }
-                                            B {
-                                                visible: !!r.ended
-                                                text: "Run again"
-                                                onClicked: tile.confirm("Run again " + r.cmd + "?", {
-                                                    op: "start",
-                                                    project: r.project,
-                                                    id: r.cmd,
-                                                    confirmed: true
-                                                })
+                                            Repeater {
+                                                model: runSection.modelData.runs || []
+                                                delegate: ColumnLayout {
+                                                    id: runRow
+                                                    required property int index
+                                                    required property var modelData
+                                                    readonly property var r: modelData
+                                                    readonly property var project: runGroup.group.project
+                                                    readonly property bool favorite: !!project?.commands.find(command => command.id === r.cmd)?.favorite
+                                                    readonly property var waiting: r.state === "Queued" ? (r.deps || []).map(id => tile.runsById[id]).filter(dep =>
+                                                        dep && !["Ready", "Completed"].includes(dep.state) && (dep.state !== "Running" || dep.readiness)) : []
+                                                    readonly property string status: r.state === "Running" && r.readiness ? "Checking readiness" : waiting.length ? "Waiting for dependency" : r.state
+                                                    readonly property color statusColor: r.state === "Failed" ? (tile.light ? "#a43939" : "#ff9e9e") :
+                                                        r.state === "Ready" ? (tile.light ? "#166449" : "#8de5b1") :
+                                                        r.state === "Queued" || r.state === "Starting" || status === "Checking readiness" ? (tile.light ? "#865208" : "#f2c379") : tile.tone
+                                                    Layout.fillWidth: true
+                                                    spacing: 0
+                                                    Rectangle {
+                                                        visible: !panel.activeTab || runRow.index > 0
+                                                        Layout.fillWidth: true
+                                                        implicitHeight: 1
+                                                        color: Qt.alpha(tile.host.ink, 0.12)
+                                                    }
+                                                    GridLayout {
+                                                        Layout.fillWidth: true
+                                                        Layout.topMargin: 7
+                                                        Layout.bottomMargin: 7
+                                                        columns: panel.activeTab && width >= 500 ? 2 : 1
+                                                        columnSpacing: 12
+                                                        rowSpacing: 6
+                                                        ColumnLayout {
+                                                            Layout.fillWidth: true
+                                                            spacing: 4
+                                                            RowLayout {
+                                                                Layout.fillWidth: true
+                                                                T {
+                                                                    text: (panel.activeTab && runRow.favorite ? "★  " : "") + tile.commandNameFor(runRow.project, runRow.r.cmd)
+                                                                    font.weight: Font.DemiBold
+                                                                    wrapMode: Text.NoWrap
+                                                                    elide: Text.ElideRight
+                                                                }
+                                                                Rectangle {
+                                                                    radius: 5
+                                                                    implicitWidth: runStatus.implicitWidth + 12
+                                                                    implicitHeight: runStatus.implicitHeight + 5
+                                                                    color: Qt.alpha(runRow.statusColor, 0.12)
+                                                                    Label {
+                                                                        id: runStatus
+                                                                        anchors.centerIn: parent
+                                                                        text: runRow.status
+                                                                        textFormat: Text.PlainText
+                                                                        color: runRow.statusColor
+                                                                        font.pixelSize: 11
+                                                                        font.weight: Font.Medium
+                                                                    }
+                                                                }
+                                                            }
+                                                            T {
+                                                                visible: runRow.waiting.length > 0
+                                                                text: "Waiting for " + runRow.waiting.map(dep => tile.commandNameFor(runRow.project, dep.cmd)).join(", ")
+                                                                color: tile.muted
+                                                                font.pixelSize: 12
+                                                            }
+                                                            T {
+                                                                text: [Math.max(0, Math.round((runRow.r.ended || Date.now() / 1000) - runRow.r.started)) + " s", runRow.r.pid ? "PID " + runRow.r.pid : "#" + runRow.r.id.slice(0, 8), runRow.r.code == null ? "" : "exit " + runRow.r.code].filter(Boolean).join("  ·  ")
+                                                                color: tile.muted
+                                                                font.pixelSize: 11
+                                                            }
+                                                        }
+                                                        RowLayout {
+                                                            Layout.alignment: (panel.activeTab ? Qt.AlignRight : Qt.AlignLeft) | Qt.AlignVCenter
+                                                            spacing: 5
+                                                            B {
+                                                                text: "Logs"
+                                                                padding: 6
+                                                                onClicked: panel.logPage(runRow.r)
+                                                            }
+                                                            B {
+                                                                visible: panel.activeTab
+                                                                text: "Terminal"
+                                                                Accessible.name: "Open logs in terminal"
+                                                                padding: 6
+                                                                onClicked: panel.openLogsInTerminal(runRow.r.id)
+                                                            }
+                                                            B {
+                                                                visible: !runRow.r.ended
+                                                                text: "Stop"
+                                                                padding: 6
+                                                                onClicked: tile.runAction(runRow.r, "stop")
+                                                            }
+                                                            B {
+                                                                visible: !runRow.r.ended
+                                                                text: "Restart"
+                                                                padding: 6
+                                                                onClicked: tile.runAction(runRow.r, "restart")
+                                                            }
+                                                            B {
+                                                                visible: !!runRow.r.ended
+                                                                text: "Run again"
+                                                                padding: 6
+                                                                primary: panel.activeTab
+                                                                onClicked: tile.runAction(runRow.r, "start")
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

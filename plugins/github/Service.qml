@@ -6,7 +6,32 @@ Item {
     id: service
     required property var host
     readonly property bool busy: githubFetch.running
-    function refresh() { githubFetch.running = true; }
+    function refresh() {
+        githubFetch.running = true;
+        scanPushes(true);
+    }
+    readonly property string pushHelper: decodeURIComponent(Qt.resolvedUrl("pushes.py").toString().slice(7))
+    readonly property string excludedOrg: host.cfg.githubExcludedOrg || ""
+    property var pushSuggestions: []
+    property var pushCandidates: []
+    property bool recheckPushes: false
+    property bool pendingPushCheck: false
+    function scanPushes(force) {
+        recheckPushes = recheckPushes || force;
+        pushScan.running = true;
+    }
+    function checkPushes() {
+        if (pushCheck.running) {
+            pendingPushCheck = true;
+            return;
+        }
+        if (!pushCandidates.length) {
+            pushSuggestions = [];
+            return;
+        }
+        pushCheck.command = ["python3", pushHelper, "suggest", excludedOrg, JSON.stringify(pushCandidates)];
+        pushCheck.running = true;
+    }
     property var githubData: ({})
     property var githubBaseline: null
     property double githubSince: 0
@@ -47,11 +72,47 @@ Item {
             }
         }
     }
+    Process {
+        id: pushScan
+        command: ["python3", service.pushHelper, "scan", service.excludedOrg]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                if (!text.trim())
+                    return;
+                const candidates = JSON.parse(text);
+                const changed = JSON.stringify(candidates) !== JSON.stringify(service.pushCandidates);
+                if (changed)
+                    service.pushCandidates = candidates;
+                if (changed || service.recheckPushes) {
+                    service.recheckPushes = false;
+                    service.checkPushes();
+                }
+            }
+        }
+    }
+    Process {
+        id: pushCheck
+        stdout: StdioCollector {
+            onStreamFinished: if (text.trim() && !service.pendingPushCheck)
+                service.pushSuggestions = JSON.parse(text)
+        }
+        onExited: if (service.pendingPushCheck) {
+            service.pendingPushCheck = false;
+            Qt.callLater(service.checkPushes);
+        }
+    }
+    Timer {
+        interval: 15000
+        running: true
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: service.scanPushes(false)
+    }
     Timer {
         interval: service.githubWatching ? 300000 : 900000
         running: true
         triggeredOnStart: true
         repeat: true
-        onTriggered: githubFetch.running = true
+        onTriggered: service.refresh()
     }
 }

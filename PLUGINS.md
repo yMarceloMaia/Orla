@@ -52,6 +52,7 @@ Rectangle {
 - Orla creates one widget per monitor and supplies the required `host` property. Use `implicitWidth` and `implicitHeight` to size the item. Set a `keepOpen` boolean while an interactive popup needs the dock to stay visible.
 - The widget receives `host.background`, `host.surface`, `host.accent`, and `host.ink`. Use `host.edge` for the icon size. The host also exposes `extent`, `vertical`, `leftEdge`, `screenWidth`, `screenHeight`, and `shown`.
 - Widgets with wider summaries can expose `dockExtraWidth` for the space they need beyond `host.preferredEdge`. Use only `host.edge` in width when `host.compact` is true. Calculate `dockExtraWidth` from the preferred layout independently of responsive compaction.
+- Expose `ownsDockDrag: true` if the dock tile handles its own left-button drag. Orla adds a reorder grip along the top edge of that tile.
 - Use `host.preference("key", defaultValue)` and `host.savePreference("key", value)`. Preference keys accept letters, digits, hyphens, and underscores. Preferences are scoped to the plugin ID.
 - Set `"service": "Service.qml"` in the manifest to share data or polling across monitors. The service declares `required property var host` and runs once per enabled dock session. Widgets access it through `host.service`. Disabling the plugin unloads the service and widget instances.
 - Entry paths are relative to the manifest. Plugin QML runs with the permissions of the desktop user. Review third-party plugins before enabling them.

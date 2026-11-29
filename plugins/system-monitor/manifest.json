@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "id": "orla.system-monitor",
+  "name": "System Monitor",
+  "widget": "Widget.qml",
+  "service": "Service.qml",
+  "setting": "plugin.orla.system-monitor.enabled",
+  "defaultEnabled": false,
+  "order": 59
+}

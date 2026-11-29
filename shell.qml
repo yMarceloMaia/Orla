@@ -24,13 +24,22 @@ ShellRoot {
         })
     ListModel { id: plugins; dynamicRoles: true }
     property string catalogSignature: ""
+    property var pendingWidgetOrder: null
     property var services: ({})
     function syncPlugins(catalog) {
-        const signature = JSON.stringify(catalog);
+        const saved = Array.isArray(cfg.widgetOrder) ? cfg.widgetOrder : [];
+        if (pendingWidgetOrder && JSON.stringify(saved) === JSON.stringify(pendingWidgetOrder))
+            pendingWidgetOrder = null;
+        const order = [...new Set(pendingWidgetOrder || saved)];
+        const ordered = [
+            ...order.map(id => catalog.find(plugin => plugin.pluginId === id)).filter(Boolean),
+            ...catalog.filter(plugin => !order.includes(plugin.pluginId))
+        ];
+        const signature = JSON.stringify(ordered);
         if (signature === catalogSignature) return;
         catalogSignature = signature;
-        for (let i = 0; i < catalog.length; ++i) {
-            const plugin = catalog[i];
+        for (let i = 0; i < ordered.length; ++i) {
+            const plugin = ordered[i];
             let j = i;
             while (j < plugins.count && plugins.get(j).pluginId !== plugin.pluginId) ++j;
             if (j === plugins.count) plugins.insert(i, plugin);
@@ -39,7 +48,33 @@ ShellRoot {
                 plugins.set(i, plugin);
             }
         }
-        if (plugins.count > catalog.length) plugins.remove(catalog.length, plugins.count - catalog.length);
+        if (plugins.count > ordered.length) plugins.remove(ordered.length, plugins.count - ordered.length);
+    }
+    function saveWidgetOrder(visibleIds, from, to) {
+        if (from === to || widgetOrderWriter.running)
+            return;
+        const reordered = visibleIds.slice();
+        reordered.splice(to, 0, reordered.splice(from, 1)[0]);
+        // Keep disabled plugins in their previous slots.
+        const order = [];
+        let next = 0;
+        for (let i = 0; i < plugins.count; ++i) {
+            const id = plugins.get(i).pluginId;
+            order.push(visibleIds.includes(id) ? reordered[next++] : id);
+        }
+        pendingWidgetOrder = order;
+        syncPlugins(state.plugins || []);
+        widgetOrderWriter.command = [helper, "set", "widgetOrder", JSON.stringify(order)];
+        widgetOrderWriter.running = true;
+    }
+    Process {
+        id: widgetOrderWriter
+        onExited: code => {
+            if (code !== 0) {
+                root.pendingWidgetOrder = null;
+                root.syncPlugins(root.state.plugins || []);
+            }
+        }
     }
     function pluginEnabled(setting, fallback) { return cfg[setting] ?? fallback; }
     Instantiator {
@@ -75,6 +110,7 @@ ShellRoot {
     readonly property bool shelfLayout: dockLayout === "shelf"
     readonly property bool neon: !islands && cfg.dockFinish === "neon"
     readonly property bool paper: !islands && cfg.dockFinish === "paper"
+    readonly property bool glassFinish: !islands && cfg.dockFinish === "glass"
     readonly property color dockBase: neon ? "#181b27" : paper ? (light ? "#f1efe9" : "#34343a") : background
     readonly property color dockInk: neon ? "#eef0f7" : ink
     readonly property color dockAccent: neon && focusAccent.hslLightness < 0.55 ? Qt.lighter(focusAccent, 1.65) : focusAccent
@@ -86,6 +122,13 @@ ShellRoot {
     readonly property color surface: Qt.alpha(background, cfg.glass ? 0.96 : 1)
     readonly property color focusAccent: root.state.visuals?.accent || (light ? "#35589d" : "#96baff")
     readonly property color outline: light ? "#809598a3" : "#70778090"
+    readonly property real glassTransparency: Number.isFinite(cfg.glassTransparency) ? Math.max(0, Math.min(100, cfg.glassTransparency)) : 60
+    readonly property real previewGlassTransparency: settingsLoader.item?.visible ? settingsLoader.item.glassPreviewTransparency : glassTransparency
+    readonly property real glassOpacity: 1 - previewGlassTransparency / 100
+    readonly property color glassTop: Qt.tint(background, Qt.alpha(ink, 0.09))
+    readonly property color glassBottom: background
+    readonly property color glassFace: Qt.darker(background, 1.22)
+    readonly property color glassOutline: Qt.alpha(light ? ink : "white", light ? 0.26 : 0.25)
     function cmd(...args) {
         Quickshell.execDetached([helper, ...args]);
     }
@@ -200,10 +243,11 @@ ShellRoot {
             onFullscreenChanged: if (fullscreen) {
                 tipTarget = null;
                 endDrag();
+                widgetDrag = null;
                 menu.close();
                 overflowMenu.close();
             }
-            property bool shown: !fullscreen && (dragging !== "" || !root.cfg.auto || hover.hovered || (tipTarget?.windows?.length > 1 && !tipDelay.running) || fileDragGrace.running || fileHoverCount > 0 || menu.opened || overflowMenu.opened || tiles.children.some(child => child.keepOpen === true) || stack.opened || resizeSize > 0 || linger.running)
+            property bool shown: !fullscreen && (dragging !== "" || !!widgetDrag || !root.cfg.auto || hover.hovered || (tipTarget?.windows?.length > 1 && !tipDelay.running) || fileDragGrace.running || fileHoverCount > 0 || menu.opened || overflowMenu.opened || tiles.children.some(child => child.keepOpen === true) || stack.opened || resizeSize > 0 || linger.running)
             property int fileHoverCount: 0
             property int resizeSize: 0
             readonly property int preferredIconSize: resizeSize || root.cfg.size
@@ -227,6 +271,60 @@ ShellRoot {
             property string dragging: ""
             property int dropIndex: -1
             property real dragOffset: 0
+            property var widgetDrag: null
+            property int widgetDropIndex: -1
+            property real widgetDragOffset: 0
+            function beginWidgetDrag(source) {
+                if (dragging || widgetDrag || widgetOrderWriter.running)
+                    return;
+                const widgets = [];
+                for (let i = 0; i < dockWidgets.count; ++i) {
+                    const widget = dockWidgets.itemAt(i);
+                    if (widget?.dockWidgetReady) {
+                        widgets.push({
+                            id: widget.pluginId,
+                            start: vertical ? widget.y : widget.x,
+                            size: vertical ? widget.height : widget.width
+                        });
+                    }
+                }
+                const index = widgets.findIndex(widget => widget.id === source.pluginId);
+                if (index < 0 || widgets.length < 2)
+                    return;
+                tipTarget = null;
+                widgetDropIndex = index;
+                widgetDragOffset = 0;
+                widgetDrag = {source, widgets, index};
+            }
+            function updateWidgetDrag(source, translation) {
+                if (widgetDrag?.source !== source)
+                    return;
+                const target = DockFit.widgetDrop(widgetDrag.widgets, widgetDrag.index, vertical ? translation.y : translation.x);
+                widgetDropIndex = target.index;
+                widgetDragOffset = target.offset;
+            }
+            function widgetShift(id) {
+                if (!widgetDrag)
+                    return 0;
+                const from = widgetDrag.index;
+                const index = widgetDrag.widgets.findIndex(widget => widget.id === id);
+                if (index < 0)
+                    return 0;
+                if (index === from)
+                    return widgetDragOffset;
+                const step = widgetDrag.widgets[from].size + tiles.spacing;
+                return index > from && index <= widgetDropIndex ? -step : index < from && index >= widgetDropIndex ? step : 0;
+            }
+            function endWidgetDrag(source, point) {
+                if (widgetDrag?.source !== source)
+                    return;
+                const drag = widgetDrag;
+                const destination = widgetDropIndex;
+                widgetDrag = null;
+                if (point && panel.contentItem.contains(point))
+                    root.saveWidgetOrder(drag.widgets.map(widget => widget.id), drag.index, destination);
+            }
+            onVerticalChanged: widgetDrag = null
             function orderedKeys() {
                 const visibleKeys = [...new Set([...root.cfg.pins, ...wins.map(c => root.key(c))])];
                 const saved = root.cfg.order || [];
@@ -351,7 +449,7 @@ ShellRoot {
             }
             PanelWindow {
                 id: hint
-                visible: !panel.dragging && !!panel.tipTarget && (panel.tipTarget.hovered || panel.tipTarget.windows?.length > 1) && !tipDelay.running && !menu.opened && !overflowMenu.opened && panel.shown
+                visible: !panel.dragging && !panel.widgetDrag && !!panel.tipTarget && (panel.tipTarget.hovered || panel.tipTarget.windows?.length > 1) && !tipDelay.running && !menu.opened && !overflowMenu.opened && panel.shown
                 color: "transparent"
                 mask: Region {
                     item: hint.previews.length ? hintBody : null
@@ -561,7 +659,10 @@ ShellRoot {
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
             color: "transparent"
             WlrLayershell.namespace: "orla-dock"
-            BackgroundEffect.blurRegion: panel.reveal > 0 && !root.islands && !root.shelfLayout && !root.paper && !root.neon && root.cfg.glass && root.state.visuals?.blur ? shelfRegion : null
+            // A hot reload can reuse the Wayland surface and its previous blur region.
+            BackgroundEffect.blurRegion: panel.reveal > 0 && !root.islands && !root.shelfLayout && !root.glassFinish &&
+                !root.paper && !root.neon && root.cfg.glass && root.state.visuals?.blur ? shelfRegion : noBlurRegion
+            Region { id: noBlurRegion }
             Region {
                 id: shelfRegion
                 item: shelf
@@ -614,10 +715,12 @@ ShellRoot {
                     visible: !root.islands && !root.shelfLayout
                     anchors.fill: parent
                     anchors.margins: root.neon ? 3 : 0
+                    opacity: root.glassFinish ? root.glassOpacity : 1
                     radius: shelf.radius - anchors.margins
                     color: root.dockBase
                     gradient: root.paper ? null : root.neon ? neonGradient : shelfGradient
-                    border.color: root.neon ? Qt.tint(root.dockAccent, Qt.alpha("white", 0.36)) : root.paper ? Qt.alpha(root.ink, 0.20) : root.outline
+                    border.color: root.neon ? Qt.tint(root.dockAccent, Qt.alpha("white", 0.36)) :
+                        root.paper ? Qt.alpha(root.ink, 0.20) : root.glassFinish ? root.glassOutline : root.outline
                     Gradient {
                         id: neonGradient
                         orientation: panel.vertical ? Gradient.Horizontal : Gradient.Vertical
@@ -627,13 +730,14 @@ ShellRoot {
                     }
                     Gradient {
                         id: shelfGradient
+                        orientation: root.glassFinish && panel.vertical ? Gradient.Horizontal : Gradient.Vertical
                         GradientStop {
                             position: 0
-                            color: Qt.alpha(Qt.tint(root.background, Qt.alpha(root.ink, 0.09)), root.cfg.glass ? 0.84 : 1)
+                            color: root.glassFinish ? root.glassTop : Qt.alpha(Qt.tint(root.background, Qt.alpha(root.ink, 0.09)), root.cfg.glass ? 0.84 : 1)
                         }
                         GradientStop {
                             position: 1
-                            color: Qt.alpha(root.background, root.cfg.glass ? 0.78 : 1)
+                            color: root.glassFinish ? root.glassBottom : Qt.alpha(root.background, root.cfg.glass ? 0.78 : 1)
                         }
                     }
                     Rectangle {
@@ -653,10 +757,13 @@ ShellRoot {
                         leftEdge: root.cfg.position === "left"
                         depth: 21
                         neon: root.neon
-                        rearColor: Qt.tint(root.dockBase, Qt.alpha(root.neon ? root.dockAccent : root.dockInk, root.paper ? 0.015 : root.neon ? 0.22 : 0.13))
-                        frontColor: root.dockBase
-                        faceColor: Qt.darker(root.dockBase, 1.22)
-                        edgeColor: root.neon ? root.dockAccent : Qt.alpha(root.dockInk, root.paper ? 0.22 : 0.44)
+                        rearColor: root.glassFinish ? root.glassTop : Qt.tint(root.dockBase,
+                            Qt.alpha(root.neon ? root.dockAccent : root.dockInk, root.paper ? 0.015 : root.neon ? 0.22 : 0.13))
+                        frontColor: root.glassFinish ? root.glassBottom : root.dockBase
+                        faceColor: root.glassFinish ? root.glassFace : Qt.darker(root.dockBase, 1.22)
+                        edgeColor: root.glassFinish ? root.glassOutline :
+                            root.neon ? root.dockAccent : Qt.alpha(root.dockInk, root.paper ? 0.22 : 0.44)
+                        opacity: root.glassFinish ? root.glassOpacity : 1
                     }
                 }
                 Grid {
@@ -986,9 +1093,58 @@ ShellRoot {
                             readonly property bool dockWidgetReady: status === Loader.Ready
                             readonly property real dockExtraWidth: item?.dockExtraWidth ?? 0
                             readonly property bool compact: panel.fit.compact
-                            onDockWidgetReadyChanged: Qt.callLater(panel.refreshWidgetBudget)
+                            onDockWidgetReadyChanged: {
+                                panel.widgetDrag = null;
+                                Qt.callLater(panel.refreshWidgetBudget);
+                            }
                             onDockExtraWidthChanged: Qt.callLater(panel.refreshWidgetBudget)
                             readonly property bool keepOpen: !!item?.keepOpen
+                            readonly property bool ownsDockDrag: item?.ownsDockDrag === true
+                            readonly property real reorderShift: panel.widgetShift(pluginId)
+                            z: panel.widgetDrag?.source === widgetHost ? 3 : 0
+                            transform: Translate {
+                                x: panel.vertical ? 0 : widgetHost.reorderShift
+                                y: panel.vertical ? widgetHost.reorderShift : 0
+                            }
+                            Component.onDestruction: if (panel)
+                                panel.endWidgetDrag(widgetHost, null)
+                            MouseArea {
+                                id: reorderGrip
+                                visible: widgetHost.ownsDockDrag && panel.widgetBudget.count > 1
+                                anchors.top: parent.top
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                height: 10
+                                z: 1
+                                hoverEnabled: true
+                                cursorShape: Qt.OpenHandCursor
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    width: 14
+                                    height: 2
+                                    radius: 1
+                                    color: Qt.alpha(widgetHost.ink, reorderGrip.containsMouse ? 0.8 : 0.32)
+                                }
+                            }
+                            DragHandler {
+                                parent: widgetHost.ownsDockDrag ? reorderGrip : widgetHost
+                                target: null
+                                enabled: widgetHost.dockWidgetReady && panel.widgetBudget.count > 1 && !panel.fullscreen
+                                acceptedButtons: Qt.LeftButton
+                                cursorShape: Qt.ClosedHandCursor
+                                xAxis.enabled: !panel.vertical
+                                yAxis.enabled: panel.vertical
+                                onActiveTranslationChanged: if (active)
+                                    panel.updateWidgetDrag(widgetHost, activeTranslation)
+                                onGrabChanged: (transition, point) => {
+                                    if (transition === PointerDevice.GrabExclusive)
+                                        panel.beginWidgetDrag(widgetHost);
+                                    else if (transition === PointerDevice.UngrabExclusive)
+                                        panel.endWidgetDrag(widgetHost, point.scenePosition);
+                                    else if (transition === PointerDevice.CancelGrabExclusive)
+                                        panel.endWidgetDrag(widgetHost, null);
+                                }
+                            }
                             readonly property var cfg: root.cfg
                             readonly property color background: root.background
                             readonly property color surface: root.surface
@@ -1051,7 +1207,12 @@ ShellRoot {
                     }
                     ToolButton {
                         id: optionsButton
-                        background: Item {}
+                        background: Rectangle {
+                            radius: 10
+                            opacity: root.glassFinish ? 1 - root.glassOpacity : 0
+                            color: Qt.tint(root.background, Qt.alpha(root.ink, optionsButton.down ? 0.16 : optionsButton.hovered ? 0.10 : 0.04))
+                            border.color: optionsButton.visualFocus ? root.focusAccent : Qt.alpha(root.ink, 0.18)
+                        }
                         hoverEnabled: true
                         z: hovered ? 1 : 0
                         padding: 0
@@ -1059,7 +1220,7 @@ ShellRoot {
                             button: optionsButton
                             source: Quickshell.iconPath("preferences-system", true)
                             edge: root.cfg.position
-                                zoomEnabled: root.cfg.zoom
+                            zoomEnabled: root.cfg.zoom
                             motion: root.motion
                         }
                         onHoveredChanged: panel.tip(optionsButton, hovered)
@@ -1430,6 +1591,12 @@ ShellRoot {
                 lightMode: root.light
                 motion: root.motion
                 systemAccent: root.focusAccent
+                glassTop: root.glassTop
+                glassBottom: root.glassBottom
+                glassFace: root.glassFace
+                glassOutline: root.glassOutline
+                glassOpacity: root.glassOpacity
+                glassTransparency: root.glassTransparency
                 color: root.background
                 onEdited: (key, value) => root.set(key, value)
                 onRequested: action => root.cmd(action)

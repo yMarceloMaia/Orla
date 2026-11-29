@@ -12,6 +12,7 @@ FileTray {
     accent: host.accent
     files: host.service.files
     readonly property bool keepOpen: receiving || opened
+    readonly property bool ownsDockDrag: true
     onHoveredChanged: host.tip(this, hovered && !opened)
     onOpenedChanged: if (opened)
         host.tip(this, false)

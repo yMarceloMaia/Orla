@@ -2,6 +2,7 @@ import QtQuick
 import "../../components"
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import Quickshell
 
 ToolButton {
     id: tile
@@ -28,7 +29,7 @@ ToolButton {
     required property color ink
     required property color surface
     signal refresh()
-    readonly property bool opened: details.opened
+    readonly property bool opened: details.visible
     readonly property var names: accounts.length ? accounts.map(a => a.name) : ["Claude", "Codex"]
     function paletteIndex(index) {
         return names[index] === "Codex" ? 2 : index > 0 ? 1 : 0;
@@ -44,7 +45,7 @@ ToolButton {
     padding: 5
     readonly property bool showAccountHint: visible && compact && hovered && !details.visible
     Accessible.name: compact ? names[accountIndex] + " · weekly usage" : "Plan usage · " + displayedPeriod + " · " + names.join(", ")
-    onClicked: details.open()
+    onClicked: details.visible = !details.visible
     background: Rectangle {
         radius: 10
         color: Qt.tint(tile.surface, Qt.alpha(tile.ink, tile.hovered ? 0.10 : 0.04))
@@ -142,19 +143,29 @@ ToolButton {
             }
         }
     }
-    Popup {
+    PopupWindow {
         id: details
-        popupType: Popup.Window
-        focus: true
-        padding: 16
-        width: 342
-        height: body.implicitHeight + 2 * padding
-        x: tile.vertical ? (tile.leftEdge ? tile.width : -width) : (tile.width - width) / 2
-        y: tile.vertical ? (tile.height - height) / 2 : -height
-        palette.buttonText: tile.ink
-        background: Rectangle { radius: 14; color: tile.surface; border.color: Qt.alpha(tile.ink, 0.2) }
-        contentItem: ColumnLayout {
+        visible: false
+        grabFocus: true
+        color: "transparent"
+        anchor.item: tile
+        anchor.edges: tile.vertical ? (tile.leftEdge ? Edges.Right : Edges.Left) : Edges.Top
+        anchor.gravity: anchor.edges
+        implicitWidth: 342
+        implicitHeight: body.implicitHeight + 32
+        Rectangle {
+            anchors.fill: parent
+            radius: 14
+            color: tile.surface
+            border.color: Qt.alpha(tile.ink, 0.2)
+        }
+        ColumnLayout {
             id: body
+            anchors.fill: parent
+            anchors.margins: 16
+            palette.buttonText: tile.ink
+            focus: true
+            Keys.onEscapePressed: details.visible = false
             spacing: 9
             RowLayout {
                 Label { Layout.fillWidth: true; text: "Plan usage"; font.bold: true; font.pixelSize: 18; color: tile.ink }

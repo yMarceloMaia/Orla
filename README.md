@@ -28,10 +28,11 @@ Enabling Orla starts it for the current session and future logins. If the native
 | Drag files onto an app | An outline indicates that the app accepts the selected files. Drop them to open them in the app. |
 | Middle-click an app | Requests a new window. A three-finger tap also works when configured as a middle-click. Single-instance apps may reuse a window. |
 | Drag an app icon | Reorders it. Drop inside the dock to save or outside to cancel. |
+| Drag a widget | Reorders it within the widget section on every monitor. Use the grip at the top of File Tray to move the tray itself. |
 
 The gear menu opens **Dock settings**, where you can change the position, icon size, hover magnification, auto-hide behavior, and quick-access folders. The menu also provides access to the trash. A fullscreen window hides Orla on its monitor.
 
-Open **Appearance** to choose **Bar**, **Islands**, or **3D Shelf**. Bar and 3D Shelf support Classic, Paper, and Neon finishes. On smaller displays, Orla compacts widgets and reduces icon size. The **+N** button gives you access to items that do not fit. Drag the divider between apps and folders away from the screen edge to increase the icon size, or towards the edge to decrease it.
+Open **Appearance** to choose **Bar**, **Islands**, or **3D Shelf**. Bar and 3D Shelf support Classic, Glass, Paper, and Neon finishes. Glass lets more of the background show through. On smaller displays, Orla compacts widgets and reduces icon size. The **+N** button gives you access to items that do not fit. Drag the divider between apps and folders away from the screen edge to increase the icon size, or towards the edge to decrease it.
 
 Orla can show folders as stacks, up to three recently closed apps, and separate previews for minimized windows. Click a stack to sort and browse files, or click a minimized preview to restore the window. Compatible apps can show up to five documents from the desktop's recent-files history.
 
@@ -65,6 +66,16 @@ The unlocked session reads data from the local Docker engine for up to ten minut
 
 Click the widget to browse containers grouped by Compose project and see CPU and memory metrics. Containers without the `com.docker.compose.project` label appear under **No Compose project**. Click or right-click a container for its controls, recent health checks, and published TCP ports. Published-port links use HTTPS for container port 443 and HTTP for other ports. Shell and live logs open in the default terminal via `xdg-terminal-exec`. Shell access requires `sh` in the container.
 
+### VPN Manager
+
+Install [OpenVPN 3 Linux](https://github.com/OpenVPN/openvpn3-linux), then enable **VPN Manager** in **Settings → Widgets**. Use **Add profile…** to select a trusted OpenVPN 3-compatible `.ovpn` or `.conf` file. The widget records only its path and display name in `~/.config/orla/vpn.json`. Removing a profile from the widget leaves the original file on disk.
+
+**Connect** opens a connection view with progress and live logs. OpenVPN 3 can open the browser for authentication. Use **Sign in** in the connection view if the browser needs to be opened again, or **Continue in terminal** if the profile requires interactive terminal credentials. The VPN session stays up when the dock closes.
+
+Profiles requesting a username and password can sign in from the widget when the OpenVPN 3 Python bindings are installed. Enable **Remember this login** to reuse a successful login. This requires `secret-tool` and a Secret Service provider such as GNOME Keyring. Use **Manage → Forget saved login** to remove a stored login. Profiles that need additional terminal prompts can continue there.
+
+The widget also detects sessions started directly with the same absolute file path. **Disconnect** stops the matching session, and **View connection** shows that session's new log entries and offers **Logs in terminal**. If multiple live sessions match the same file, use `openvpn3 sessions-list` to select the session you want to manage.
+
 ### Optional integrations
 
 Enable the corresponding widget in **Settings → Widgets** after signing in to the required CLI. Executables need to be on the systemd user service's PATH.
@@ -76,6 +87,8 @@ Enable the corresponding widget in **Settings → Widgets** after signing in to 
 | Codex | Run `codex login` with the account you want to monitor. Orla queries the local CLI through `codex app-server` and `account/rateLimits/read`. |
 
 On another computer, sign in with the accounts you want to use there.
+
+After a local push from a project registered in Orla, the GitHub widget can offer **Open PR** for a branch with changes and no open pull request. The button opens GitHub's form with the pushed branch selected. Orla also checks its own checkout.
 
 #### Second Claude profile
 

@@ -2,6 +2,7 @@ import QtQuick
 import "../../components"
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
+import Quickshell
 
 ToolButton {
     id: tile
@@ -21,13 +22,14 @@ ToolButton {
     required property bool busy
     required property color ink
     required property color surface
-    readonly property bool opened: popup.opened
+    property var pushSuggestions: []
+    readonly property bool opened: popup.visible
     signal refresh()
     width: vertical || compact ? edge : edge + 105
     height: edge
     padding: 6
     Accessible.name: "GitHub Activity"
-    onClicked: popup.open()
+    onClicked: popup.visible = !popup.visible
     background: Rectangle {
         radius: 10
         color: Qt.tint(tile.surface, Qt.alpha(tile.ink, tile.hovered ? 0.10 : 0.04))
@@ -48,27 +50,112 @@ ToolButton {
             limit: tile.vertical || tile.compact ? 7 : 18
         }
     }
-    Popup {
+    Rectangle {
+        parent: tile
+        visible: tile.pushSuggestions.length > 0
+        x: tile.width - width - 4
+        y: 4
+        z: 2
+        width: 8
+        height: width
+        radius: width / 2
+        color: tile.ink
+        border.color: tile.surface
+    }
+    PopupWindow {
         id: popup
-        popupType: Popup.Window
-        focus: true
+        visible: false
+        grabFocus: true
+        color: "transparent"
+        anchor.item: tile
+        anchor.edges: tile.vertical ? (tile.leftEdge ? Edges.Right : Edges.Left) : Edges.Top
+        anchor.gravity: anchor.edges
         property bool reviews: true
         readonly property var group: reviews ? tile.data.reviews : tile.data.authored
-        onAboutToShow: reviews = !!tile.data.reviews?.count || !tile.data.authored?.count
+        onVisibleChanged: if (visible)
+            reviews = !!tile.data.reviews?.count || !tile.data.authored?.count
         onReviewsChanged: list.positionViewAtBeginning()
-        padding: 18
-        width: Math.min(470, tile.maxPanelWidth)
-        height: Math.min(450, tile.maxPanelHeight)
-        x: tile.vertical ? (tile.leftEdge ? tile.width : -width) : (tile.width - width) / 2
-        y: tile.vertical ? (tile.height - height) / 2 : -height
-        palette.buttonText: tile.ink
-        palette.text: tile.ink
-        background: Rectangle { radius: 12; color: tile.surface; border.color: Qt.alpha(tile.ink, 0.22) }
-        contentItem: ColumnLayout {
+        implicitWidth: Math.min(470, tile.maxPanelWidth)
+        implicitHeight: Math.min(450, tile.maxPanelHeight)
+        Rectangle {
+            anchors.fill: parent
+            radius: 12
+            color: tile.surface
+            border.color: Qt.alpha(tile.ink, 0.22)
+        }
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            palette.buttonText: tile.ink
+            palette.text: tile.ink
+            focus: true
+            Keys.onEscapePressed: popup.visible = false
             spacing: 8
             RowLayout {
                 Label { Layout.fillWidth: true; text: "GitHub"; color: tile.ink; font.bold: true; font.pixelSize: 18 }
                 RefreshButton { busy: tile.busy; ink: tile.ink; onClicked: tile.refresh() }
+            }
+            ColumnLayout {
+                visible: tile.pushSuggestions.length > 0
+                Layout.fillWidth: true
+                spacing: 4
+                Label { text: "Ready for a pull request"; color: tile.ink; font.weight: Font.DemiBold }
+                Repeater {
+                    model: tile.pushSuggestions
+                    delegate: Pane {
+                        id: suggestion
+                        required property var modelData
+                        Layout.fillWidth: true
+                        padding: 7
+                        background: Rectangle {
+                            radius: 7
+                            color: Qt.alpha(tile.ink, 0.055)
+                        }
+                        contentItem: RowLayout {
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: suggestion.modelData.branch
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideMiddle
+                                    color: tile.ink
+                                    font.weight: Font.Medium
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: suggestion.modelData.repo
+                                    textFormat: Text.PlainText
+                                    elide: Text.ElideRight
+                                    font.pixelSize: 11
+                                    color: Qt.alpha(tile.ink, 0.7)
+                                }
+                            }
+                            ToolButton {
+                                id: openPrButton
+                                text: "Open PR"
+                                horizontalPadding: 10
+                                verticalPadding: 7
+                                contentItem: Text {
+                                    text: openPrButton.text
+                                    textFormat: Text.PlainText
+                                    color: tile.ink
+                                    font.pixelSize: 12
+                                    font.weight: Font.Medium
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Rectangle {
+                                    radius: 8
+                                    color: Qt.alpha(tile.ink, openPrButton.down ? 0.19 : openPrButton.hovered ? 0.12 : 0.06)
+                                    border.color: Qt.alpha(tile.ink, openPrButton.visualFocus ? 0.8 : 0.18)
+                                }
+                                onClicked: Qt.openUrlExternally(suggestion.modelData.url)
+                            }
+                        }
+                    }
+                }
             }
             Label { visible: !!tile.errorText; Layout.fillWidth: true; wrapMode: Text.Wrap; text: tile.errorText; color: tile.ink }
             RowLayout {

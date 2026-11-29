@@ -8,6 +8,13 @@ FloatingWindow {
     required property bool lightMode
     required property bool motion
     required property color systemAccent
+    required property color glassTop
+    required property color glassBottom
+    required property color glassFace
+    required property color glassOutline
+    required property real glassOpacity
+    required property real glassTransparency
+    readonly property real glassPreviewTransparency: glassSlider.value
     required property var catalog
     required property var cfg
     signal edited(string key, var value)
@@ -268,7 +275,7 @@ FloatingWindow {
                             visible: page.dockLayout !== "islands"
                             Layout.fillWidth: true
                             Repeater {
-                                model: [{id: "classic", label: "Classic"}, {id: "paper", label: "Paper"}, {id: "neon", label: "Neon"}]
+                                model: [{id: "classic", label: "Classic"}, {id: "glass", label: "Glass"}, {id: "paper", label: "Paper"}, {id: "neon", label: "Neon"}]
                                 delegate: Action {
                                     required property var modelData
                                     Layout.fillWidth: true
@@ -278,6 +285,90 @@ FloatingWindow {
                                     onClicked: page.edited("dockFinish", modelData.id)
                                 }
                             }
+                        }
+                        Rectangle {
+                            visible: page.dockLayout !== "islands" && page.cfg.dockFinish === "glass"
+                            Layout.fillWidth: true
+                            implicitHeight: 62
+                            radius: 8
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop { position: 0; color: "#1a4d50" }
+                                GradientStop { position: 0.48; color: "#366c72" }
+                                GradientStop { position: 1; color: "#594c82" }
+                            }
+                            Item {
+                                anchors.centerIn: parent
+                                width: Math.min(210, parent.width - 24)
+                                height: 44
+                                Rectangle {
+                                    visible: page.dockLayout === "bar"
+                                    anchors.fill: parent
+                                    radius: 12
+                                    opacity: page.glassOpacity
+                                    border.color: page.glassOutline
+                                    gradient: Gradient {
+                                        GradientStop { position: 0; color: page.glassTop }
+                                        GradientStop { position: 1; color: page.glassBottom }
+                                    }
+                                }
+                                Loader {
+                                    anchors.fill: parent
+                                    active: page.dockLayout === "shelf" && parent.visible
+                                    sourceComponent: DockShelf {
+                                        vertical: false
+                                        leftEdge: false
+                                        depth: 15
+                                        neon: false
+                                        opacity: page.glassOpacity
+                                        rearColor: page.glassTop
+                                        frontColor: page.glassBottom
+                                        faceColor: page.glassFace
+                                        edgeColor: page.glassOutline
+                                    }
+                                }
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 7
+                                    Repeater {
+                                        model: ["#9cc7ca", "#bac6ef", "#cfbade"]
+                                        delegate: Rectangle {
+                                            required property string modelData
+                                            width: 17
+                                            height: 17
+                                            radius: 5
+                                            color: modelData
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        RowLayout {
+                            visible: page.dockLayout !== "islands" && page.cfg.dockFinish === "glass"
+                            Layout.fillWidth: true
+                            Caption {
+                                Layout.fillWidth: true
+                                text: "Glass transparency"
+                            }
+                            Caption {
+                                text: Math.round(glassSlider.value) + "%"
+                                color: page.ink
+                            }
+                        }
+                        C.Slider {
+                            id: glassSlider
+                            Layout.fillWidth: true
+                            palette.highlight: page.accent
+                            visible: page.dockLayout !== "islands" && page.cfg.dockFinish === "glass"
+                            Accessible.name: "Glass transparency"
+                            from: 0
+                            to: 100
+                            stepSize: 1
+                            value: page.glassTransparency
+                            onPressedChanged: if (!pressed && value !== page.glassTransparency)
+                                page.edited("glassTransparency", value)
+                            onMoved: if (!pressed && value !== page.glassTransparency)
+                                page.edited("glassTransparency", value)
                         }
                         Toggle {
                             visible: page.dockLayout !== "islands" && (page.cfg.dockFinish || "classic") === "classic"
